@@ -4,6 +4,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from flask import Flask
+
+
+def test_app_module_exports_flask_instance() -> None:
+    from backend.app import app
+
+    assert isinstance(app, Flask)
+
 
 def test_full_product_inventory_purchase_and_report_api_flow(client) -> None:
     health_res = client.get("/api/health")
