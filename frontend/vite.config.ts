@@ -10,6 +10,18 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom"],
+          "vendor-charts": ["chart.js", "react-chartjs-2"],
+          "vendor-icons": ["@phosphor-icons/react", "lucide-react"],
+          "vendor-astryx": ["@astryxdesign/core"],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

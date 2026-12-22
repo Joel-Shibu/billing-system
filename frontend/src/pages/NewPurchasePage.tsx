@@ -4,10 +4,12 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { DateInput } from "@astryxdesign/core/DateInput";
 import { Divider } from "@astryxdesign/core/Divider";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Grid } from "@astryxdesign/core/Grid";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
+import { StackItem } from "@astryxdesign/core/Layout";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Section } from "@astryxdesign/core/Section";
@@ -241,7 +243,7 @@ export function NewPurchasePage({ preselectedProductId, onCancel, onSaved }: New
             <Section padding={5} dividers={["bottom"]}>
               <VStack gap={4}>
                 <Heading level={2}>Supplier &amp; Invoice Details</Heading>
-                <Grid gap={3} columns={{ minWidth: 200 }}>
+                <Grid gap={3} columns={{ minWidth: 220, max: 2 }}>
                   <Selector
                     label="Supplier"
                     options={supplierOptions}
@@ -256,7 +258,7 @@ export function NewPurchasePage({ preselectedProductId, onCancel, onSaved }: New
                     onChange={(val) => setSupplierInvoiceNo(val)}
                   />
                 </Grid>
-                <Grid gap={3} columns={{ minWidth: 200 }}>
+                <Grid gap={3} columns={{ minWidth: 220, max: 2 }}>
                   <DateInput
                     label="Purchase Date"
                     isRequired
@@ -288,14 +290,16 @@ export function NewPurchasePage({ preselectedProductId, onCancel, onSaved }: New
               <VStack gap={4}>
                 <Heading level={2}>Purchase Line Items</Heading>
                 <HStack gap={2} align="end" wrap="wrap">
-                  <Selector
-                    label="Select Product"
-                    hasSearch
-                    placeholder="Search product or SKU..."
-                    options={productOptions}
-                    value={selectedProductId}
-                    onChange={(val) => setSelectedProductId(val ?? "")}
-                  />
+                  <StackItem size="fill">
+                    <Selector
+                      label="Select Product"
+                      hasSearch
+                      placeholder="Search product, SKU, or barcode..."
+                      options={productOptions}
+                      value={selectedProductId}
+                      onChange={(val) => setSelectedProductId(val ?? "")}
+                    />
+                  </StackItem>
                   <Button
                     variant="secondary"
                     icon={<Icon icon={Plus} size="sm" />}
@@ -308,9 +312,11 @@ export function NewPurchasePage({ preselectedProductId, onCancel, onSaved }: New
                 <Divider />
 
                 {lines.length === 0 ? (
-                  <Text type="supporting">
-                    No items added yet. Select a product above to begin recording stock received.
-                  </Text>
+                  <EmptyState
+                    isCompact
+                    title="No items added yet"
+                    description="Select a product above to begin recording stock received."
+                  />
                 ) : (
                   <VStack className="ledger-sheet">
                     {lines.map((line) => {

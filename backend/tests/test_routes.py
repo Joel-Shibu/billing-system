@@ -8,7 +8,11 @@ from datetime import UTC, datetime
 def test_full_product_inventory_purchase_and_report_api_flow(client) -> None:
     health_res = client.get("/api/health")
     assert health_res.status_code == 200
-    assert health_res.get_json() == {"status": "ok", "database": "ready"}
+    assert health_res.get_json() == {
+        "status": "ok",
+        "database": "ready",
+        "db_provider": "sqlite",
+    }
 
     cat_res = client.post("/api/categories", json={"name": "Beverages", "description": "Drinks"})
     assert cat_res.status_code == 201
@@ -210,3 +214,138 @@ def test_purchase_credit_sale_payment_and_daily_report_workflow(client) -> None:
     references = {row["reference_no"] for row in history.get_json()["items"]}
     assert sale["invoice_no"] in references
     assert f"PAY-{payment_response.get_json()['payment']['id']}" in references
+
+
+def test_null_and_non_numeric_payloads_return_422_not_500(client) -> None:
+    assert (
+        client.post(
+            "/api/inventory/adjust",
+            json={"product_id": None, "quantity_delta": "abc", "reason": "bad"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/products",
+            json={"sku": "BAD-1", "name": "Bad", "cost_price": None, "category_id": None},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/purchases",
+            json={
+                "supplier_id": None,
+                "purchase_date": "2026-12-21",
+                "items": [{"product_id": None, "quantity": "x", "unit_cost": None}],
+            },
+        ).status_code
+        == 422
+    )
+
+
+def test_brutal_qa_strict_validation_and_archived_guards(client) -> None:
+    cat_id = client.post("/api/categories", json={"name": "QA Cat"}).get_json()["item"]["id"]
+
+    # Reject booleans and floats for numeric/integer fields on products
+    assert (
+        client.post(
+            "/api/products",
+            json={
+                "sku": "BOOL-1",
+                "name": "Bool Product",
+                "category_id": cat_id,
+                "cost_price": True,
+                "selling_price": 10,
+                "gst_rate": 0,
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/products",
+            json={
+                "sku": "FLT-1",
+                "name": "Float Qty",
+                "category_id": cat_id,
+                "cost_price": 5,
+                "selling_price": 10,
+                "stock_qty": 1.9,
+            },
+        ).status_code
+        == 422
+    )
+
+    # Create a valid product, archive it via stock history, then verify adjust rejects it
+    prod = client.post(
+        "/api/products",
+        json={
+            "sku": "ARCH-1",
+            "name": "=FORMULA_ITEM",
+            "category_id": cat_id,
+            "cost_price": 10,
+            "selling_price": 20,
+            "stock_qty": 3,
+            "reorder_level": 5,
+        },
+    ).get_json()["item"]
+    assert (
+        client.post(
+            "/api/inventory/adjust",
+            json={"product_id": prod["id"], "quantity_delta": 1.9, "reason": "float"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/inventory/adjust",
+            json={"product_id": prod["id"], "quantity_delta": True, "reason": "bool"},
+        ).status_code
+        == 422
+    )
+
+    # Verify CSV export neutralizes leading '=' formula prefix
+    csv_resp = client.get("/api/reports/export?type=low-stock")
+    assert csv_resp.status_code == 200
+    assert "'=FORMULA_ITEM" in csv_resp.get_data(as_text=True)
+
+    # Archive referenced product and confirm stock adjustment is rejected
+    del_resp = client.delete(f"/api/products/{prod['id']}")
+    assert del_resp.get_json()["action"] == "archived"
+    assert (
+        client.post(
+            "/api/inventory/adjust",
+            json={"product_id": prod["id"], "quantity_delta": 2, "reason": "archived adjust"},
+        ).status_code
+        == 422
+    )
+
+    # Reject invalid purchase_date strings and invalid supplier is_active
+    sup_id = client.post(
+        "/api/suppliers",
+        json={"name": "QA Vendor", "phone": "9847002211"},
+    ).get_json()["item"]["id"]
+    assert (
+        client.put(f"/api/suppliers/{sup_id}", json={"is_active": "invalid"}).status_code == 422
+    )
+    assert (
+        client.post(
+            "/api/purchases",
+            json={
+                "supplier_id": sup_id,
+                "purchase_date": "not-a-date",
+                "items": [{"product_id": prod["id"], "quantity": 1, "unit_cost": 10}],
+            },
+        ).status_code
+        == 422
+    )
+
+    # Reject non-dict cart items in billing
+    assert (
+        client.post(
+            "/api/billing/sales",
+            json={"payment_mode": "CASH", "items": ["bad-item"]},
+        ).status_code
+        == 422
+    )

@@ -318,8 +318,13 @@ class DemoStore {
     return { item: this.inventoryItem(this.products[idx]), movement };
   }
 
-  listMovements() {
-    return { items: [...this.movements] };
+  listMovements(params: { product_id?: string; movement_type?: string } = {}) {
+    const pid = params.product_id ? Number(params.product_id) : null;
+    const type = params.movement_type?.toUpperCase();
+    const items = this.movements.filter(
+      (m) => (!pid || m.product_id === pid) && (!type || m.movement_type === type),
+    );
+    return { items };
   }
 
   listSuppliers(params: { search?: string } = {}) {
@@ -381,6 +386,9 @@ class DemoStore {
 
     const lineItems = payload.items.map((item, idx) => {
       const pIdx = this.products.findIndex((p) => p.id === item.product_id);
+      if (pIdx === -1) {
+        throw new ApiError(404, "NOT_FOUND", `Active product ${item.product_id} not found.`);
+      }
       const prod = this.products[pIdx];
       const nextStock = prod.stock_qty + item.quantity;
       this.products[pIdx] = { ...prod, stock_qty: nextStock, cost_price: item.unit_cost, updated_at: now };
@@ -465,21 +473,47 @@ class DemoStore {
     };
   }
 
-  getPaymentSummary() {
+  getPaymentSummary(_params: { date_from?: string; date_to?: string } = {}) {
+    const totals = new Map<PaymentSummaryRow["payment_mode"], PaymentSummaryRow>(
+      PAYMENT_SUMMARY_SEED.map((r) => [r.payment_mode, { ...r }]),
+    );
+    for (const sale of this.sales) {
+      const date = sale.created_at.slice(0, 10);
+      if (
+        (_params.date_from && date < _params.date_from) ||
+        (_params.date_to && date > _params.date_to)
+      ) {
+        continue;
+      }
+      const existing = totals.get(sale.payment_mode) ?? {
+        payment_mode: sale.payment_mode,
+        bill_count: 0,
+        total_amount: 0,
+      };
+      existing.bill_count += 1;
+      existing.total_amount = roundMoney(existing.total_amount + sale.total_amount);
+      totals.set(sale.payment_mode, existing);
+    }
+    const items = [...totals.values()].sort((a, b) => b.total_amount - a.total_amount);
     return {
-      items: PAYMENT_SUMMARY_SEED,
-      grand_total: roundMoney(PAYMENT_SUMMARY_SEED.reduce((s, r) => s + r.total_amount, 0)),
+      items,
+      grand_total: roundMoney(items.reduce((s, r) => s + r.total_amount, 0)),
     };
   }
 
-  getPurchaseReport() {
-    const items: PurchaseReportRow[] = this.purchases.map((p) => ({
-      purchase_date: p.purchase_date,
-      order_count: 1,
-      subtotal: p.subtotal,
-      tax_amount: p.tax_amount,
-      total_spend: p.total_amount,
-    }));
+  getPurchaseReport(params: { date_from?: string; date_to?: string; supplier_id?: string } = {}) {
+    const sid = params.supplier_id ? Number(params.supplier_id) : null;
+    const items: PurchaseReportRow[] = this.purchases
+      .filter((p) => (!sid || p.supplier_id === sid))
+      .filter((p) => !params.date_from || p.purchase_date >= params.date_from)
+      .filter((p) => !params.date_to || p.purchase_date <= params.date_to)
+      .map((p) => ({
+        purchase_date: p.purchase_date,
+        order_count: 1,
+        subtotal: p.subtotal,
+        tax_amount: p.tax_amount,
+        total_spend: p.total_amount,
+      }));
     return {
       items,
       totals: {
@@ -584,6 +618,56 @@ class DemoStore {
     };
   }
 
+  exportReportCsv(
+    reportType: string,
+    params: { date_from?: string; date_to?: string } = {},
+  ): string {
+    const esc = (v: unknown) => {
+      const s = String(v ?? "");
+      return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+    };
+    const row = (cols: unknown[]) => cols.map(esc).join(",");
+    const lines: string[] = [];
+
+    if (reportType === "daily-sales") {
+      lines.push(row(["Date", "Bills", "Subtotal", "GST", "Total Sales"]));
+      for (const r of this.getDailySales(params).items) {
+        lines.push(row([r.sale_date, r.bill_count, r.subtotal, r.tax_amount, r.total_sales]));
+      }
+    } else if (reportType === "payment-summary") {
+      lines.push(row(["Payment Mode", "Transactions", "Total Amount"]));
+      for (const r of this.getPaymentSummary(params).items) {
+        lines.push(row([r.payment_mode, r.bill_count, r.total_amount]));
+      }
+    } else if (reportType === "purchases") {
+      lines.push(row(["Date", "Orders", "Subtotal", "GST", "Total Spend"]));
+      for (const r of this.getPurchaseReport(params).items) {
+        lines.push(row([r.purchase_date, r.order_count, r.subtotal, r.tax_amount, r.total_spend]));
+      }
+    } else if (reportType === "transactions") {
+      lines.push(row(["Type", "Reference", "Party", "Mode", "Amount", "Timestamp"]));
+      for (const r of this.getTransactions(params).items) {
+        lines.push(row([r.tx_type, r.reference_no, r.party_name, r.payment_mode, r.amount, r.created_at]));
+      }
+    } else if (reportType === "low-stock") {
+      lines.push(row(["SKU", "Product", "Category", "Stock", "Reorder Level", "Suggested Order", "Est Cost"]));
+      for (const r of this.getLowStockReport().items) {
+        lines.push(
+          row([
+            r.sku,
+            r.name,
+            r.category_name,
+            r.stock_qty,
+            r.reorder_level,
+            r.suggested_order_qty,
+            r.estimated_cost,
+          ]),
+        );
+      }
+    }
+    return lines.join("\n");
+  }
+
   getSyncStatus(): SyncStatus {
     return {
       mode: "LOCAL_READY",
@@ -667,6 +751,9 @@ class DemoStore {
   ): { customer: Customer; payment: CustomerPayment } {
     const target = this.customers.find((c) => c.id === id);
     if (!target) throw new ApiError(404, "NOT_FOUND", `Customer ${id} not found.`);
+    if ((payload.payment_mode as string) !== "CASH" && (payload.payment_mode as string) !== "DEBIT") {
+      throw new ApiError(422, "VALIDATION_ERROR", "Credit repayment mode must be CASH or DEBIT.");
+    }
     const amount = roundMoney(payload.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new ApiError(422, "VALIDATION_ERROR", "Payment amount must be greater than zero.");
@@ -694,8 +781,8 @@ class DemoStore {
     return { customer: structuredClone(target), payment: structuredClone(payment) };
   }
 
-  listSales(): { items: Sale[] } {
-    return { items: structuredClone(this.sales) };
+  listSales(limit = 50): { items: Sale[] } {
+    return { items: structuredClone(this.sales.slice(0, Math.max(1, limit))) };
   }
 
   getSale(id: number): { item: Sale } {
@@ -763,7 +850,11 @@ class DemoStore {
     const totalAmount = roundMoney(subtotal + taxAmount);
     const now = new Date().toISOString();
     const saleId = ++this.nextId;
-    const invoiceNo = `INV-${now.slice(0, 10).replaceAll("-", "")}-${String(this.sales.length + 1).padStart(4, "0")}`;
+    const prefix = `INV-${now.slice(0, 10).replaceAll("-", "")}-`;
+    const maxSeq = this.sales
+      .filter((s) => s.invoice_no.startsWith(prefix))
+      .reduce((max, s) => Math.max(max, Number(s.invoice_no.slice(prefix.length)) || 0), 0);
+    const invoiceNo = `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
 
     for (const line of lines) {
       line.sale_id = saleId;

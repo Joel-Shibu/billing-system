@@ -96,7 +96,13 @@ class SupplierService:
             if "address" in data
             else existing["address"]
         )
-        is_active = int(data.get("is_active", existing["is_active"]))
+        raw_active = data.get("is_active", existing["is_active"])
+        if isinstance(raw_active, bool):
+            is_active = 1 if raw_active else 0
+        elif isinstance(raw_active, int) and raw_active in (0, 1):
+            is_active = raw_active
+        else:
+            raise ValidationError("is_active must be 0, 1, or a boolean.")
         now = utc_now_iso()
 
         with transaction(self.conn) as conn:

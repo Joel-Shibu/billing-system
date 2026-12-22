@@ -131,8 +131,49 @@ export type DailySalesRow = {
   total_sales: number;
 };
 
+export type PaymentMode = "CASH" | "DEBIT" | "UPI" | "CREDIT";
+export type RepaymentMode = "CASH" | "DEBIT" | "UPI";
+export type UserRole = "OWNER" | "MANAGER" | "CASHIER";
+
+export type AuthUser = {
+  id: number;
+  email: string;
+  name: string;
+  role: UserRole;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StoreProfile = {
+  id: number;
+  name: string;
+  subtitle: string;
+  gstin: string | null;
+  state_code: string;
+  phone: string | null;
+  address: string | null;
+  receipt_footer: string;
+  updated_at: string;
+};
+
+export type DemoAccount = {
+  email: string;
+  name: string;
+  role: UserRole;
+  password: string;
+};
+
+export type AuthMeResponse = {
+  authenticated: boolean;
+  user: AuthUser | null;
+  store: StoreProfile;
+  demo_login_enabled: boolean;
+  db_provider: "turso" | "sqlite";
+};
+
 export type PaymentSummaryRow = {
-  payment_mode: "CASH" | "DEBIT" | "CREDIT";
+  payment_mode: PaymentMode;
   bill_count: number;
   total_amount: number;
 };
@@ -169,6 +210,7 @@ export type LowStockReportRow = {
 export type SyncStatus = {
   mode: "LOCAL_READY" | "CLOUD_SYNCED" | "OFFLINE_QUEUED";
   cloud_configured: boolean;
+  db_provider?: "turso" | "sqlite";
   pending_count: number;
   last_synced_at: string | null;
   last_error: string | null;
@@ -193,12 +235,13 @@ export type CustomerSaleSummary = {
   id: number;
   sync_uuid: string;
   invoice_no: string;
-  payment_mode: "CASH" | "DEBIT" | "CREDIT";
+  payment_mode: PaymentMode;
   subtotal: number;
   tax_amount: number;
   total_amount: number;
   paid_amount: number;
   credit_amount: number;
+  status?: "COMPLETED" | "RETURNED" | "VOIDED";
   created_at: string;
 };
 
@@ -207,14 +250,14 @@ export type CustomerPayment = {
   sync_uuid: string;
   customer_id: number;
   amount: number;
-  payment_mode: "CASH" | "DEBIT" | "CREDIT";
+  payment_mode: PaymentMode;
   notes: string | null;
   created_at: string;
 };
 
 export type CustomerPaymentPayload = {
   amount: number;
-  payment_mode: "CASH" | "DEBIT";
+  payment_mode: RepaymentMode;
   notes?: string;
 };
 
@@ -244,18 +287,21 @@ export type Sale = {
   customer_id: number | null;
   customer_name: string | null;
   customer_phone: string | null;
-  payment_mode: "CASH" | "DEBIT" | "CREDIT";
+  payment_mode: PaymentMode;
   subtotal: number;
   tax_amount: number;
   total_amount: number;
   paid_amount: number;
   credit_amount: number;
+  status?: "COMPLETED" | "RETURNED" | "VOIDED";
+  returned_at?: string | null;
+  return_reason?: string | null;
   created_at: string;
   items: SaleItem[];
 };
 
 export type CreateSalePayload = {
-  payment_mode: "CASH" | "DEBIT" | "CREDIT";
+  payment_mode: PaymentMode;
   customer_id?: number | null;
   items: Array<{
     product_id: number;

@@ -139,7 +139,7 @@ def test_billing_validation_and_not_found_errors(db_conn) -> None:
 
     with pytest.raises(ValidationError):
         billing.create_sale(
-            {"payment_mode": "UPI", "items": [{"product_id": p1["id"], "quantity": 1}]}
+            {"payment_mode": "CHEQUE", "items": [{"product_id": p1["id"], "quantity": 1}]}
         )
 
     with pytest.raises(ValidationError):
@@ -199,3 +199,22 @@ def test_billing_api_routes(client) -> None:
     missing_res = client.get("/api/billing/sales/99999")
     assert missing_res.status_code == 404
     assert missing_res.get_json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_invoice_numbering_avoids_collisions_after_deletion(db_conn) -> None:
+    p1, _ = _seed_two_products(db_conn)
+    billing = BillingService(db_conn)
+    first = billing.create_sale(
+        {"payment_mode": "CASH", "items": [{"product_id": p1["id"], "quantity": 1}]}
+    )
+    second = billing.create_sale(
+        {"payment_mode": "CASH", "items": [{"product_id": p1["id"], "quantity": 1}]}
+    )
+    assert second["invoice_no"].endswith("-0002")
+    db_conn.execute("DELETE FROM sales WHERE id = ?", (first["id"],))
+    db_conn.commit()
+
+    third = billing.create_sale(
+        {"payment_mode": "CASH", "items": [{"product_id": p1["id"], "quantity": 1}]}
+    )
+    assert third["invoice_no"].endswith("-0003")

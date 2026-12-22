@@ -9,6 +9,7 @@ from backend.config import ALLOWED_GST_RATES, ALLOWED_UNITS, DEFAULT_REORDER_LEV
 from backend.db.connection import enqueue_outbox, new_sync_uuid, transaction, utc_now_iso
 from backend.errors import ConflictError, NotFoundError, ValidationError
 from backend.services.inventory_service import InventoryService
+from backend.validation import parse_strict_float, parse_strict_int
 
 
 class ProductService:
@@ -132,12 +133,17 @@ class ProductService:
         if "sku" in data and not sku:
             raise ValidationError("SKU cannot be empty.")
 
-        cost_price = float(data.get("cost_price", 0))
-        selling_price = float(data.get("selling_price", 0))
+        cost_price = parse_strict_float(data.get("cost_price", 0), "cost_price")
+        selling_price = parse_strict_float(data.get("selling_price", 0), "selling_price")
+        gst_rate = parse_strict_float(data.get("gst_rate", 0), "gst_rate")
+        reorder_level = parse_strict_int(
+            data.get("reorder_level", DEFAULT_REORDER_LEVEL), "reorder_level"
+        )
+        stock_qty = parse_strict_int(data.get("stock_qty", 0), "stock_qty")
+        category_id = parse_strict_int(data.get("category_id", 0), "category_id")
         if cost_price < 0 or selling_price < 0:
             raise ValidationError("Cost price and selling price must be non-negative.")
 
-        gst_rate = float(data.get("gst_rate", 0))
         if gst_rate not in ALLOWED_GST_RATES:
             raise ValidationError(f"GST rate must be one of {ALLOWED_GST_RATES}.")
 
@@ -145,18 +151,15 @@ class ProductService:
         if unit not in ALLOWED_UNITS:
             raise ValidationError(f"Unit must be one of {ALLOWED_UNITS}.")
 
-        reorder_level = int(data.get("reorder_level", DEFAULT_REORDER_LEVEL))
         if reorder_level < 0:
             raise ValidationError("Reorder level cannot be negative.")
 
-        stock_qty = int(data.get("stock_qty", 0))
         if is_create and stock_qty < 0:
             raise ValidationError("Opening stock quantity cannot be negative.")
 
         raw_barcode = data.get("barcode")
         barcode = str(raw_barcode).strip() if raw_barcode else None
 
-        category_id = int(data.get("category_id", 0))
         cat_exists = self.conn.execute(
             "SELECT 1 FROM categories WHERE id = ?", (category_id,)
         ).fetchone()

@@ -13,6 +13,8 @@ def _service() -> SyncService:
     return SyncService(
         db_path=current_app.config["DATABASE_PATH"],
         cloud_url=current_app.config.get("CLOUD_DATABASE_URL"),
+        turso_url=current_app.config.get("TURSO_DATABASE_URL"),
+        turso_auth_token=current_app.config.get("TURSO_AUTH_TOKEN"),
     )
 
 

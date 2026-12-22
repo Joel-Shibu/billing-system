@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request
 from backend.routes import get_db_conn, require_json_body
 from backend.services.inventory_service import InventoryService
 from backend.services.product_service import ProductService
+from backend.validation import parse_strict_int
 
 inventory_bp = Blueprint("inventory", __name__)
 
@@ -32,8 +33,8 @@ def list_low_stock():
 def adjust_stock():
     data = require_json_body()
     conn = get_db_conn()
-    product_id = int(data.get("product_id", 0))
-    quantity_delta = int(data.get("quantity_delta", 0))
+    product_id = parse_strict_int(data.get("product_id", 0), "product_id")
+    quantity_delta = parse_strict_int(data.get("quantity_delta", 0), "quantity_delta")
     reason = str(data.get("reason", ""))
 
     movement = InventoryService(conn).adjust_stock(product_id, quantity_delta, reason)

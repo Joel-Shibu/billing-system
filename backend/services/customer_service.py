@@ -6,9 +6,10 @@ import re
 import sqlite3
 from typing import Any
 
-from backend.config import PAYMENT_MODES
+from backend.config import REPAYMENT_MODES
 from backend.db.connection import enqueue_outbox, new_sync_uuid, transaction, utc_now_iso
 from backend.errors import ConflictError, NotFoundError, ValidationError
+from backend.validation import parse_strict_float
 
 _PHONE_STRIP_RE = re.compile(r"[\s\-().]+")
 _PHONE_VALID_RE = re.compile(r"^\+?\d{7,15}$")
@@ -25,11 +26,8 @@ def _normalize_phone(raw_phone: Any) -> str:
 
 
 def _parse_positive_amount(raw_amount: Any) -> float:
-    """Parse and validate a strictly positive INR payment amount."""
-    try:
-        amount = round(float(raw_amount), 2)
-    except (TypeError, ValueError) as exc:
-        raise ValidationError("Payment amount must be a valid number.") from exc
+    """Parse and validate a strictly positive finite INR payment amount."""
+    amount = round(parse_strict_float(raw_amount, "Payment amount"), 2)
     if amount <= 0:
         raise ValidationError("Payment amount must be greater than zero.")
     return amount
@@ -46,10 +44,14 @@ class CustomerService:
         *,
         search: str | None = None,
         has_credit: bool = False,
+        include_inactive: bool = False,
     ) -> list[dict[str, Any]]:
         """List customers ordered by outstanding credit and name."""
         clauses: list[str] = ["1=1"]
         params: list[Any] = []
+
+        if not include_inactive:
+            clauses.append("is_active = 1")
 
         if search and search.strip():
             term = f"%{search.strip()}%"
@@ -187,8 +189,11 @@ class CustomerService:
         """Atomically record a customer credit payment and reduce credit_balance."""
         amount = _parse_positive_amount(data.get("amount"))
         payment_mode = str(data.get("payment_mode", "CASH")).strip().upper()
-        if payment_mode not in PAYMENT_MODES:
-            raise ValidationError(f"Unsupported payment mode: {payment_mode}")
+        if payment_mode not in REPAYMENT_MODES:
+            raise ValidationError(
+                f"Credit repayment mode must be one of {REPAYMENT_MODES} "
+                "(cannot repay with CREDIT)."
+            )
         notes = str(data.get("notes") or "").strip() or None
 
         now = utc_now_iso()
@@ -242,3 +247,48 @@ class CustomerService:
             )
 
             return {"customer": updated_customer, "payment": payment_row}
+
+    def delete_or_archive_customer(self, customer_id: int) -> dict[str, Any]:
+        """Hard-delete unreferenced customers; safely archive settled customers with history."""
+        existing = self.get_customer(customer_id)
+        if round(float(existing["credit_balance"]), 2) > 0:
+            raise ValidationError(
+                f"Cannot remove '{existing['name']}' with an outstanding credit balance of "
+                f"₹{float(existing['credit_balance']):.2f}."
+            )
+
+        refs = self.conn.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM sales WHERE customer_id = ?) +
+                (SELECT COUNT(*) FROM customer_payments WHERE customer_id = ?) AS total_refs
+            """,
+            (customer_id, customer_id),
+        ).fetchone()
+        has_refs = int(refs["total_refs"] or 0) > 0
+        now = utc_now_iso()
+
+        with transaction(self.conn) as conn:
+            if has_refs:
+                conn.execute(
+                    "UPDATE customers SET is_active = 0, updated_at = ? WHERE id = ?",
+                    (now, customer_id),
+                )
+                enqueue_outbox(
+                    conn,
+                    entity_type="customers",
+                    entity_uuid=str(existing["sync_uuid"]),
+                    operation="UPSERT",
+                    payload={"id": customer_id, "is_active": 0, "updated_at": now},
+                )
+                return {"action": "archived", "id": customer_id}
+
+            conn.execute("DELETE FROM customers WHERE id = ?", (customer_id,))
+            enqueue_outbox(
+                conn,
+                entity_type="customers",
+                entity_uuid=str(existing["sync_uuid"]),
+                operation="DELETE",
+                payload={"id": customer_id},
+            )
+            return {"action": "deleted", "id": customer_id}

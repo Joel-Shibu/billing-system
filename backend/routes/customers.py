@@ -52,3 +52,9 @@ def record_customer_payment(customer_id: int):
     data = require_json_body()
     result = CustomerService(get_db_conn()).record_payment(customer_id, data)
     return jsonify(result), 201
+
+
+@customers_bp.delete("/api/customers/<int:customer_id>")
+def delete_customer(customer_id: int):
+    result = CustomerService(get_db_conn()).delete_or_archive_customer(customer_id)
+    return jsonify(result)

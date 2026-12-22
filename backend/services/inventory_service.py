@@ -8,6 +8,7 @@ from typing import Any
 from backend.config import MOVEMENT_TYPES
 from backend.db.connection import enqueue_outbox, new_sync_uuid, transaction, utc_now_iso
 from backend.errors import InsufficientStockError, NotFoundError, ValidationError
+from backend.validation import parse_strict_int
 
 
 def _classify_status(stock_qty: int, reorder_level: int) -> str:
@@ -115,6 +116,8 @@ class InventoryService:
         conn: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
         """Atomically adjust product stock and log a movement, rejecting negative balances."""
+        product_id = parse_strict_int(product_id, "product_id")
+        quantity_delta = parse_strict_int(quantity_delta, "quantity_delta")
         if quantity_delta == 0:
             raise ValidationError("Stock adjustment delta must be non-zero.")
         if movement_type not in MOVEMENT_TYPES:
@@ -125,14 +128,18 @@ class InventoryService:
 
         def _apply(active_conn: sqlite3.Connection) -> dict[str, Any]:
             row = active_conn.execute(
-                "SELECT id, name, sku, stock_qty, sync_uuid FROM products WHERE id = ?",
+                "SELECT id, name, sku, stock_qty, is_active, sync_uuid FROM products WHERE id = ?",
                 (product_id,),
             ).fetchone()
             if row is None:
                 raise NotFoundError(f"Product {product_id} not found.")
+            if int(row["is_active"]) != 1:
+                raise ValidationError(
+                    f"Cannot adjust stock for archived product '{row['name']}'."
+                )
 
             current_qty = int(row["stock_qty"])
-            new_qty = current_qty + int(quantity_delta)
+            new_qty = current_qty + quantity_delta
             if new_qty < 0:
                 raise InsufficientStockError(
                     f"Product '{row['name']}' has {current_qty} units available; "
@@ -212,11 +219,11 @@ class InventoryService:
 
         movements: list[dict[str, Any]] = []
         for item in items:
-            qty = int(item.get("quantity", 0))
+            qty = parse_strict_int(item.get("quantity", 0), "quantity")
             if qty <= 0:
                 raise ValidationError("Sale item quantity must be greater than zero.")
             movement = self.adjust_stock(
-                int(item["product_id"]),
+                parse_strict_int(item.get("product_id"), "product_id"),
                 -qty,
                 f"Sale #{sale_id}",
                 movement_type="SALE",

@@ -9,6 +9,7 @@ from backend.config import ALLOWED_GST_RATES, PURCHASE_PAYMENT_STATUSES
 from backend.db.connection import enqueue_outbox, new_sync_uuid, transaction, utc_now_iso
 from backend.errors import NotFoundError, ValidationError
 from backend.services.inventory_service import InventoryService
+from backend.validation import parse_iso_date, parse_strict_float, parse_strict_int
 
 
 class PurchaseService:
@@ -21,10 +22,15 @@ class PurchaseService:
         compact_date = purchase_date.replace("-", "")
         prefix = f"PO-{compact_date}-"
         row = self.conn.execute(
-            "SELECT COUNT(*) AS cnt FROM purchases WHERE purchase_no LIKE ?",
-            (f"{prefix}%",),
+            """
+            SELECT MAX(CAST(substr(purchase_no, ?) AS INTEGER)) AS max_seq
+            FROM purchases
+            WHERE purchase_no LIKE ?
+              AND substr(purchase_no, ?) GLOB '[0-9][0-9][0-9][0-9]'
+            """,
+            (len(prefix) + 1, f"{prefix}%", len(prefix) + 1),
         ).fetchone()
-        seq = int(row["cnt"] or 0) + 1
+        seq = int(row["max_seq"] or 0) + 1
         return f"{prefix}{seq:04d}"
 
     def list_purchases(
@@ -89,16 +95,14 @@ class PurchaseService:
 
     def create_purchase(self, data: dict[str, Any]) -> dict[str, Any]:
         """Record a multi-item purchase and atomically increment stock for every item."""
-        supplier_id = int(data.get("supplier_id", 0))
+        supplier_id = parse_strict_int(data.get("supplier_id", 0), "supplier_id")
         supplier = self.conn.execute(
             "SELECT id, name FROM suppliers WHERE id = ?", (supplier_id,)
         ).fetchone()
         if supplier is None:
             raise ValidationError(f"Supplier {supplier_id} does not exist.")
 
-        purchase_date = str(data.get("purchase_date") or "").strip()
-        if len(purchase_date) != 10:
-            raise ValidationError("Valid purchase_date (YYYY-MM-DD) is required.")
+        purchase_date = parse_iso_date(data.get("purchase_date"), "purchase_date")
 
         payment_status = str(data.get("payment_status", "PAID")).upper()
         if payment_status not in PURCHASE_PAYMENT_STATUSES:
@@ -113,11 +117,14 @@ class PurchaseService:
         tax_amount = 0.0
 
         for item in raw_items:
-            product_id = int(item.get("product_id", 0))
-            qty = int(item.get("quantity", 0))
-            unit_cost = float(item.get("unit_cost", -1))
-            gst_rate = float(item.get("gst_rate", 0))
-
+            if not isinstance(item, dict):
+                raise ValidationError("Each purchase line item must be a valid object.")
+            product_id = parse_strict_int(item.get("product_id", 0), "product_id")
+            qty = parse_strict_int(item.get("quantity", 0), "quantity")
+            unit_cost = parse_strict_float(item.get("unit_cost", -1), "unit_cost")
+            gst_rate = parse_strict_float(item.get("gst_rate", 0), "gst_rate")
+            if product_id <= 0:
+                raise ValidationError("Each purchase line item requires a valid product_id.")
             if qty <= 0:
                 raise ValidationError("Each purchase line item quantity must be greater than 0.")
             if unit_cost < 0:
@@ -175,6 +182,12 @@ class PurchaseService:
             inv_svc = InventoryService(conn)
 
             for line in prepared_items:
+                product_exists = conn.execute(
+                    "SELECT 1 FROM products WHERE id = ? AND is_active = 1",
+                    (line["product_id"],),
+                ).fetchone()
+                if product_exists is None:
+                    raise NotFoundError(f"Active product {line['product_id']} not found.")
                 conn.execute(
                     """
                     INSERT INTO purchase_items (

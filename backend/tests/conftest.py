@@ -34,12 +34,25 @@ def db_conn(db_path: Path) -> sqlite3.Connection:
 
 
 @pytest.fixture
-def client(db_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Return a Flask test client wired to the isolated temporary SQLite database."""
+def anon_client(db_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Return an unauthenticated Flask test client wired to the temporary SQLite database."""
     monkeypatch.setenv("SUPERMARKET_DB_PATH", str(db_path))
     monkeypatch.delenv("CLOUD_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
     from backend.app import create_app
 
     app = create_app({"TESTING": True, "DATABASE_PATH": db_path})
     with app.test_client() as test_client:
         yield test_client
+
+
+@pytest.fixture
+def client(anon_client):
+    """Return an OWNER-authenticated Flask test client for route tests."""
+    resp = anon_client.post(
+        "/api/auth/login",
+        json={"email": "owner@kairalifresh.in", "password": "owner123"},
+    )
+    assert resp.status_code == 200
+    yield anon_client

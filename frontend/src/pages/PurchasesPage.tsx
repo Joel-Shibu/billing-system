@@ -15,7 +15,7 @@ import { Section } from "@astryxdesign/core/Section";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
-import { Table, type TableColumn } from "@astryxdesign/core/Table";
+import { pixel, proportional, Table, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -107,13 +107,14 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
     {
       key: "purchase_no",
       header: "Purchase No",
+      width: pixel(172),
       renderCell: (row) => (
         <VStack gap={0.5}>
-          <Text weight="semibold" className="code-mono">
+          <Text weight="semibold" className="code-mono whitespace-nowrap">
             {row.purchase_no}
           </Text>
           {row.supplier_invoice_no && (
-            <Text type="supporting" className="code-mono">
+            <Text type="supporting" className="code-mono whitespace-nowrap">
               Inv: {row.supplier_invoice_no}
             </Text>
           )}
@@ -123,23 +124,26 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
     {
       key: "supplier_name",
       header: "Supplier",
+      width: proportional(1, { minWidth: 120 }),
       renderCell: (row) => <Text>{row.supplier_name}</Text>,
     },
     {
       key: "purchase_date",
       header: "Date",
-      renderCell: (row) => <Text className="tabular-mono">{row.purchase_date}</Text>,
+      width: pixel(104),
+      renderCell: (row) => <Text className="tabular-mono whitespace-nowrap">{row.purchase_date}</Text>,
     },
     {
       key: "payment_status",
       header: "Payment",
+      width: pixel(96),
       renderCell: (row) => (
         <HStack gap={1.5} align="center">
           <StatusDot
             variant={row.payment_status === "PAID" ? "success" : "warning"}
             label={row.payment_status}
           />
-          <Text type="supporting" weight="semibold">
+          <Text type="supporting" weight="semibold" className="whitespace-nowrap">
             {row.payment_status}
           </Text>
         </HStack>
@@ -148,9 +152,10 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
     {
       key: "total_amount",
       header: "Total",
+      width: pixel(102),
       align: "end",
       renderCell: (row) => (
-        <Text weight="semibold" className="tabular-mono">
+        <Text weight="semibold" className="tabular-mono whitespace-nowrap">
           {formatINR(row.total_amount)}
         </Text>
       ),
@@ -158,11 +163,12 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
     {
       key: "actions",
       header: "Inspect",
+      width: pixel(78),
       align: "end",
       renderCell: (row) => (
         <Button
           size="sm"
-          variant={selectedPurchase?.id === row.id ? "primary" : "ghost"}
+          variant={selectedPurchase?.id === row.id ? "secondary" : "ghost"}
           icon={<Icon icon={Eye} size="sm" />}
           label="View"
           isIconOnly
@@ -182,7 +188,7 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
 
   return (
     <VStack gap={4}>
-      <Section variant="transparent" padding={0} paddingBlockEnd={3} dividers={["bottom"]}>
+      <Section variant="transparent" padding={0} paddingBlockEnd={3} dividers={["bottom"]} data-no-print="true">
         <HStack justify="between" align="end" wrap="wrap" gap={3}>
           <VStack gap={1}>
             <Heading level={1} weight="bold">
@@ -236,7 +242,7 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
       ) : (
         <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.55fr)_400px]">
           {isPhone ? (
-            <VStack className="ledger-sheet">
+            <VStack className="ledger-sheet" data-no-print="true">
               {purchases.length === 0 ? (
                 emptyPurchaseState
               ) : (
@@ -260,7 +266,7 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
               )}
             </VStack>
           ) : (
-            <VStack className="ledger-sheet pos-table-scroll">
+            <VStack className="ledger-sheet pos-table-scroll" data-no-print="true">
               <Table
                 data={purchases}
                 columns={columns}
@@ -272,7 +278,7 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
             </VStack>
           )}
 
-          <Section padding={5} className="xl:sticky xl:top-5">
+          <Section padding={5} className="ledger-sheet xl:sticky xl:top-5" data-print-invoice="true">
             {selectedPurchase ? (
               <VStack gap={4}>
                 <HStack justify="between" align="center">
@@ -287,14 +293,20 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
                       variant={selectedPurchase.payment_status === "PAID" ? "success" : "warning"}
                       label={selectedPurchase.payment_status}
                     />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={<Icon icon={Printer} size="sm" />}
-                      label="Print Receipt"
-                      isIconOnly
-                      onClick={() => window.print()}
-                    />
+                    <span data-no-print="true">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={<Icon icon={Printer} size="sm" />}
+                        label="Print Receipt"
+                        isIconOnly
+                        onClick={() => {
+                          document.body.classList.add("print-invoice");
+                          window.print();
+                          setTimeout(() => document.body.classList.remove("print-invoice"), 500);
+                        }}
+                      />
+                    </span>
                   </HStack>
                 </HStack>
 
@@ -318,10 +330,10 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
                 <Divider />
 
                 <VStack gap={2}>
-                  {(selectedPurchase.items ?? []).map((item) => {
+                  {(selectedPurchase.items ?? []).map((item, idx, arr) => {
                     const ml = getMalayalamProductLabel(item.sku, item.product_name);
                     return (
-                      <Section key={item.id} variant="transparent" padding={0} paddingBlockEnd={2} dividers={["bottom"]}>
+                      <VStack key={item.id} gap={2}>
                         <HStack justify="between" align="start" gap={3}>
                           <VStack gap={0.5}>
                             <Text weight="semibold">{item.product_name}</Text>
@@ -334,11 +346,12 @@ export function PurchasesPage({ onNewPurchase }: PurchasesPageProps) {
                               {item.quantity} {item.unit} × {formatINR(item.unit_cost)} · {item.gst_rate}% GST
                             </Text>
                           </VStack>
-                          <Text weight="semibold" className="tabular-mono">
+                          <Text weight="semibold" className="tabular-mono whitespace-nowrap">
                             {formatINR(item.line_total)}
                           </Text>
                         </HStack>
-                      </Section>
+                        {idx < arr.length - 1 && <Divider />}
+                      </VStack>
                     );
                   })}
                 </VStack>

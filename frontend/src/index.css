@@ -47,7 +47,32 @@ body {
 .astryx-top-nav {
   background-color: var(--color-background-surface);
   min-height: 54px;
-  padding-inline: 16px;
+  padding-inline: 12px;
+  gap: 8px;
+}
+
+@media (min-width: 768px) {
+  .astryx-top-nav .astryx-top-nav-item {
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1380px) {
+  .astryx-top-nav {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+
+  .astryx-top-nav .astryx-top-nav-item {
+    padding-inline: 4px;
+    font-size: 0.8125rem;
+    gap: 4px;
+  }
+
+  .astryx-top-nav .astryx-top-nav-item svg {
+    display: none;
+  }
 }
 
 .astryx-top-nav .astryx-top-nav-item[data-selected="selected"],
@@ -99,6 +124,10 @@ body {
 
 .dashboard-sales-table .astryx-table {
   min-width: 600px !important;
+}
+
+.dashboard-sales-table {
+  padding-inline: 8px;
 }
 
 .pos-segmented-scroll {

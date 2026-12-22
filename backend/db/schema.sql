@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS customers (
     name TEXT NOT NULL,
     phone TEXT NOT NULL UNIQUE,
     credit_balance REAL NOT NULL DEFAULT 0 CHECK (credit_balance >= 0),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -93,12 +94,15 @@ CREATE TABLE IF NOT EXISTS sales (
     sync_uuid TEXT NOT NULL UNIQUE,
     invoice_no TEXT NOT NULL UNIQUE,
     customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
-    payment_mode TEXT NOT NULL CHECK (payment_mode IN ('CASH', 'DEBIT', 'CREDIT')),
+    payment_mode TEXT NOT NULL CHECK (payment_mode IN ('CASH', 'DEBIT', 'UPI', 'CREDIT')),
     subtotal REAL NOT NULL CHECK (subtotal >= 0),
     tax_amount REAL NOT NULL CHECK (tax_amount >= 0),
     total_amount REAL NOT NULL CHECK (total_amount >= 0),
     paid_amount REAL NOT NULL CHECK (paid_amount >= 0),
     credit_amount REAL NOT NULL DEFAULT 0 CHECK (credit_amount >= 0),
+    status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('COMPLETED', 'RETURNED', 'VOIDED')),
+    returned_at TEXT,
+    return_reason TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -117,9 +121,33 @@ CREATE TABLE IF NOT EXISTS customer_payments (
     sync_uuid TEXT NOT NULL UNIQUE,
     customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
     amount REAL NOT NULL CHECK (amount > 0),
-    payment_mode TEXT NOT NULL CHECK (payment_mode IN ('CASH', 'DEBIT', 'CREDIT')),
+    payment_mode TEXT NOT NULL CHECK (payment_mode IN ('CASH', 'DEBIT', 'UPI')),
     notes TEXT,
     created_at TEXT NOT NULL
+);
+
+-- Single-store SaaS profile & role-based user accounts
+CREATE TABLE IF NOT EXISTS stores (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    name TEXT NOT NULL,
+    subtitle TEXT NOT NULL DEFAULT '',
+    gstin TEXT,
+    state_code TEXT NOT NULL DEFAULT '32',
+    phone TEXT,
+    address TEXT,
+    receipt_footer TEXT NOT NULL DEFAULT 'Thank you for shopping with us!',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('OWNER', 'MANAGER', 'CASHIER')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 -- Sync-ready local outbox (operates cleanly in LOCAL_READY mode without cloud credentials)

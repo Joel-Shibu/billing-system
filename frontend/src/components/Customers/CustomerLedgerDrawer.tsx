@@ -11,7 +11,6 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack } from "@astryxdesign/core/HStack";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { Section } from "@astryxdesign/core/Section";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Text } from "@astryxdesign/core/Text";
@@ -37,7 +36,8 @@ interface CustomerLedgerDrawerProps {
 
 const PAYMENT_MODE_OPTIONS = [
   { value: "CASH", label: "Cash" },
-  { value: "DEBIT", label: "Debit / UPI" },
+  { value: "UPI", label: "UPI (GPay / PhonePe / QR)" },
+  { value: "DEBIT", label: "Debit / Card" },
 ];
 
 /**
@@ -178,63 +178,61 @@ export function CustomerLedgerDrawer({
         </VStack>
       ) : (
         <>
-          <Section variant="transparent" padding={0}>
-            <VStack gap={3}>
-              <Heading level={3} weight="semibold">
-                Record Credit Payment
-              </Heading>
-              {currentBalance <= 0 ? (
-                <Text type="supporting">This customer has no outstanding credit balance.</Text>
-              ) : (
-                <>
-                  {payError && <Banner status="error" title={payError} />}
-                  <FormLayout>
-                    <Grid gap={3} columns={{ minWidth: 160 }}>
-                      <NumberInput
-                        label="Payment Amount (₹)"
-                        isRequired
-                        min={0}
-                        step={10}
-                        value={amount}
-                        onChange={setAmount}
-                        status={
-                          isOverpayment
-                            ? {
-                                type: "error",
-                                message: `Cannot exceed ${formatINR(currentBalance)}.`,
-                              }
-                            : undefined
-                        }
-                      />
-                      <Selector
-                        label="Payment Mode"
-                        isRequired
-                        options={PAYMENT_MODE_OPTIONS}
-                        value={paymentMode}
-                        onChange={(val) => setPaymentMode((val as "CASH" | "DEBIT") || "CASH")}
-                      />
-                    </Grid>
-                    <TextInput
-                      label="Notes"
-                      isOptional
-                      placeholder="Counter settlement, UPI ref..."
-                      value={notes}
-                      onChange={setNotes}
+          <VStack gap={3}>
+            <Heading level={3} weight="semibold">
+              Record Credit Payment
+            </Heading>
+            {currentBalance <= 0 ? (
+              <Text type="supporting">This customer has no outstanding credit balance.</Text>
+            ) : (
+              <>
+                {payError && <Banner status="error" title={payError} />}
+                <FormLayout>
+                  <Grid gap={3} columns={{ minWidth: 160, max: 2 }}>
+                    <NumberInput
+                      label="Payment Amount (₹)"
+                      isRequired
+                      min={0}
+                      step={10}
+                      value={amount}
+                      onChange={setAmount}
+                      status={
+                        isOverpayment
+                          ? {
+                              type: "error",
+                              message: `Cannot exceed ${formatINR(currentBalance)}.`,
+                            }
+                          : undefined
+                      }
                     />
-                  </FormLayout>
-                  <HStack justify="end">
-                    <Button
-                      variant="primary"
-                      label="Record Payment"
-                      isLoading={isPaying}
-                      isDisabled={isInvalidAmount}
-                      onClick={handleRecordPayment}
+                    <Selector
+                      label="Payment Mode"
+                      isRequired
+                      options={PAYMENT_MODE_OPTIONS}
+                      value={paymentMode}
+                      onChange={(val) => setPaymentMode((val as "CASH" | "DEBIT") || "CASH")}
                     />
-                  </HStack>
-                </>
-              )}
-            </VStack>
-          </Section>
+                  </Grid>
+                  <TextInput
+                    label="Notes"
+                    isOptional
+                    placeholder="Counter settlement, UPI ref..."
+                    value={notes}
+                    onChange={setNotes}
+                  />
+                </FormLayout>
+                <HStack justify="end">
+                  <Button
+                    variant="primary"
+                    label="Record Payment"
+                    isLoading={isPaying}
+                    isDisabled={isInvalidAmount}
+                    onClick={handleRecordPayment}
+                  />
+                </HStack>
+              </>
+            )}
+          </VStack>
 
           <Divider />
 
@@ -245,14 +243,8 @@ export function CustomerLedgerDrawer({
             {!ledger || ledger.sales.length === 0 ? (
               <Text type="supporting">No sales recorded for this customer yet.</Text>
             ) : (
-              ledger.sales.map((sale) => (
-                <Section
-                  key={sale.id}
-                  variant="transparent"
-                  padding={0}
-                  paddingBlockEnd={2}
-                  dividers={["bottom"]}
-                >
+              ledger.sales.map((sale, idx) => (
+                <VStack key={sale.id} gap={2}>
                   <HStack justify="between" align="center" gap={2}>
                     <VStack gap={0.5}>
                       <Text weight="semibold" className="code-mono">
@@ -263,17 +255,18 @@ export function CustomerLedgerDrawer({
                       </Text>
                     </VStack>
                     <VStack gap={0.5} align="end">
-                      <Text weight="semibold" className="tabular-mono">
+                      <Text weight="semibold" className="tabular-mono whitespace-nowrap">
                         {formatINR(sale.total_amount)}
                       </Text>
                       {sale.credit_amount > 0 && (
-                        <Text type="supporting" className="tabular-mono">
+                        <Text type="supporting" className="tabular-mono whitespace-nowrap">
                           Credit: {formatINR(sale.credit_amount)}
                         </Text>
                       )}
                     </VStack>
                   </HStack>
-                </Section>
+                  {idx < ledger.sales.length - 1 && <Divider />}
+                </VStack>
               ))
             )}
           </VStack>
@@ -287,14 +280,8 @@ export function CustomerLedgerDrawer({
             {!ledger || ledger.payments.length === 0 ? (
               <Text type="supporting">No payments recorded yet.</Text>
             ) : (
-              ledger.payments.map((pay) => (
-                <Section
-                  key={pay.id}
-                  variant="transparent"
-                  padding={0}
-                  paddingBlockEnd={2}
-                  dividers={["bottom"]}
-                >
+              ledger.payments.map((pay, idx) => (
+                <VStack key={pay.id} gap={2}>
                   <HStack justify="between" align="center" gap={2}>
                     <VStack gap={0.5}>
                       <Text weight="semibold">{pay.payment_mode}</Text>
@@ -303,11 +290,12 @@ export function CustomerLedgerDrawer({
                         {pay.notes ? ` · ${pay.notes}` : ""}
                       </Text>
                     </VStack>
-                    <Text weight="semibold" className="tabular-mono">
+                    <Text weight="semibold" className="tabular-mono whitespace-nowrap">
                       -{formatINR(pay.amount)}
                     </Text>
                   </HStack>
-                </Section>
+                  {idx < ledger.payments.length - 1 && <Divider />}
+                </VStack>
               ))
             )}
           </VStack>

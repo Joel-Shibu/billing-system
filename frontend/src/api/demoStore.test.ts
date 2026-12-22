@@ -80,4 +80,20 @@ describe("DemoStore checkout integration", () => {
     );
     expect(demoStore.listSales().items).toHaveLength(saleCountBefore);
   });
+
+  it("rejects CREDIT repayment, filters movements/reports, and exports CSV offline", () => {
+    const customer = demoStore.getCustomer(1).item;
+    expect(() =>
+      demoStore.recordCustomerPayment(customer.id, {
+        amount: 10,
+        payment_mode: "CREDIT" as "CASH",
+      }),
+    ).toThrow(/CASH or DEBIT/i);
+
+    const salesOnly = demoStore.listMovements({ movement_type: "SALE" }).items;
+    expect(salesOnly.every((m) => m.movement_type === "SALE")).toBe(true);
+    expect(demoStore.listSales(1).items.length).toBeLessThanOrEqual(1);
+    const csv = demoStore.exportReportCsv("low-stock");
+    expect(csv).toContain("SKU,Product,Category,Stock,Reorder Level,Suggested Order,Est Cost");
+  });
 });

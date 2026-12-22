@@ -9,6 +9,7 @@ from backend.config import PAYMENT_MODES
 from backend.db.connection import enqueue_outbox, new_sync_uuid, transaction, utc_now_iso
 from backend.errors import NotFoundError, ValidationError
 from backend.services.inventory_service import InventoryService
+from backend.validation import parse_strict_int
 
 
 class BillingService:
@@ -21,10 +22,15 @@ class BillingService:
         compact_date = created_at[:10].replace("-", "")
         prefix = f"INV-{compact_date}-"
         row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM sales WHERE invoice_no LIKE ?",
-            (f"{prefix}%",),
+            """
+            SELECT MAX(CAST(substr(invoice_no, ?) AS INTEGER)) AS max_seq
+            FROM sales
+            WHERE invoice_no LIKE ?
+              AND substr(invoice_no, ?) GLOB '[0-9][0-9][0-9][0-9]'
+            """,
+            (len(prefix) + 1, f"{prefix}%", len(prefix) + 1),
         ).fetchone()
-        seq = int(row["cnt"] or 0) + 1
+        seq = int(row["max_seq"] or 0) + 1
         return f"{prefix}{seq:04d}"
 
     def list_sales(self, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -79,10 +85,7 @@ class BillingService:
         raw_customer_id = data.get("customer_id")
         customer_id: int | None = None
         if raw_customer_id is not None and str(raw_customer_id).strip() != "":
-            try:
-                customer_id = int(raw_customer_id)
-            except (TypeError, ValueError) as exc:
-                raise ValidationError("Invalid customer_id.") from exc
+            customer_id = parse_strict_int(raw_customer_id, "customer_id")
 
         if payment_mode == "CREDIT" and customer_id is None:
             raise ValidationError("Customer selection is required for CREDIT sales.")
@@ -93,13 +96,10 @@ class BillingService:
 
         merged_quantities: dict[int, int] = {}
         for item in raw_items:
-            try:
-                product_id = int(item.get("product_id", 0))
-                qty = int(item.get("quantity", 0))
-            except (TypeError, ValueError) as exc:
-                raise ValidationError(
-                    "Each cart item requires valid product_id and quantity."
-                ) from exc
+            if not isinstance(item, dict):
+                raise ValidationError("Each cart item must be a valid object.")
+            product_id = parse_strict_int(item.get("product_id", 0), "product_id")
+            qty = parse_strict_int(item.get("quantity", 0), "quantity")
             if product_id <= 0 or qty <= 0:
                 raise ValidationError("Each cart item quantity must be greater than zero.")
             merged_quantities[product_id] = merged_quantities.get(product_id, 0) + qty
@@ -239,3 +239,72 @@ class BillingService:
                 payload=created_sale,
             )
             return created_sale
+
+    def return_sale(self, sale_id: int, *, reason: str = "Customer return") -> dict[str, Any]:
+        """Atomically mark a completed sale as RETURNED, restore stock, and reverse credit."""
+        clean_reason = (reason or "").strip() or "Customer return"
+        now = utc_now_iso()
+
+        with transaction(self.conn) as conn:
+            sale = self.get_sale(sale_id)
+            if str(sale.get("status", "COMPLETED")) != "COMPLETED":
+                raise ValidationError(
+                    f"Invoice {sale['invoice_no']} is already {sale['status']}."
+                )
+
+            conn.execute(
+                """
+                UPDATE sales
+                SET status = 'RETURNED', returned_at = ?, return_reason = ?
+                WHERE id = ?
+                """,
+                (now, clean_reason, sale_id),
+            )
+
+            inv_svc = InventoryService(conn)
+            for item in sale["items"]:
+                product_row = conn.execute(
+                    "SELECT is_active FROM products WHERE id = ?",
+                    (item["product_id"],),
+                ).fetchone()
+                if product_row is not None and int(product_row["is_active"]) == 1:
+                    inv_svc.adjust_stock(
+                        int(item["product_id"]),
+                        int(item["quantity"]),
+                        f"Return {sale['invoice_no']}: {clean_reason}",
+                        movement_type="RETURN",
+                        reference_type="SALE_RETURN",
+                        reference_id=sale_id,
+                        conn=conn,
+                    )
+
+            credit_amt = round(float(sale.get("credit_amount") or 0.0), 2)
+            customer_id = sale.get("customer_id")
+            if credit_amt > 0 and customer_id is not None:
+                cust = conn.execute(
+                    "SELECT credit_balance, sync_uuid FROM customers WHERE id = ?",
+                    (customer_id,),
+                ).fetchone()
+                if cust is not None:
+                    new_bal = max(0.0, round(float(cust["credit_balance"]) - credit_amt, 2))
+                    conn.execute(
+                        "UPDATE customers SET credit_balance = ?, updated_at = ? WHERE id = ?",
+                        (new_bal, now, customer_id),
+                    )
+                    enqueue_outbox(
+                        conn,
+                        entity_type="customers",
+                        entity_uuid=str(cust["sync_uuid"]),
+                        operation="UPSERT",
+                        payload={"id": customer_id, "credit_balance": new_bal, "updated_at": now},
+                    )
+
+            updated_sale = self.get_sale(sale_id)
+            enqueue_outbox(
+                conn,
+                entity_type="sales",
+                entity_uuid=str(updated_sale["sync_uuid"]),
+                operation="UPSERT",
+                payload=updated_sale,
+            )
+            return updated_sale

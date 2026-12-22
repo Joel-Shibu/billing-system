@@ -29,3 +29,15 @@ def create_sale():
     data = require_json_body()
     item = BillingService(get_db_conn()).create_sale(data)
     return jsonify({"item": item}), 201
+
+
+@billing_bp.post("/api/billing/sales/<int:sale_id>/return")
+def return_sale(sale_id: int):
+    data = request.get_json(silent=True) or {}
+    reason = (
+        str(data.get("reason", "Customer return"))
+        if isinstance(data, dict)
+        else "Customer return"
+    )
+    item = BillingService(get_db_conn()).return_sale(sale_id, reason=reason)
+    return jsonify({"item": item})
