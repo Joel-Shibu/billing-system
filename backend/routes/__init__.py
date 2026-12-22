@@ -1,28 +1,31 @@
-"""Flask Blueprint helpers for request-scoped SQLite connections."""
+"""Flask Blueprint helpers for request-scoped SQLite / Turso DB connections."""
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Any
 
 from flask import current_app, g, request
 
-from backend.db.connection import connect_db
+from backend.db.connection import DbConnection, connect_db
 from backend.errors import ValidationError
 
 
-def get_db_conn() -> sqlite3.Connection:
-    """Return a request-scoped SQLite connection, creating it on first access."""
-    conn: sqlite3.Connection | None = getattr(g, "db_conn", None)
+def get_db_conn() -> DbConnection:
+    """Return a request-scoped DB connection (Turso when configured, else SQLite)."""
+    conn: DbConnection | None = getattr(g, "db_conn", None)
     if conn is None:
-        conn = connect_db(current_app.config["DATABASE_PATH"])
+        conn = connect_db(
+            current_app.config["DATABASE_PATH"],
+            turso_url=current_app.config.get("TURSO_DATABASE_URL"),
+            turso_auth_token=current_app.config.get("TURSO_AUTH_TOKEN"),
+        )
         g.db_conn = conn
     return conn
 
 
 def close_db_conn(_exc: BaseException | None = None) -> None:
-    """Close the request-scoped SQLite connection at teardown."""
-    conn: sqlite3.Connection | None = getattr(g, "db_conn", None)
+    """Close the request-scoped DB connection at teardown."""
+    conn: DbConnection | None = getattr(g, "db_conn", None)
     if conn is not None:
         conn.close()
         g.db_conn = None

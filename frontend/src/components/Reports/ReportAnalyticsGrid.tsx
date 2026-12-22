@@ -10,6 +10,7 @@ import {
 } from "chart.js";
 import { Bar, Doughnut } from "react-chartjs-2";
 import { Divider } from "@astryxdesign/core/Divider";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Grid } from "@astryxdesign/core/Grid";
 import { Heading } from "@astryxdesign/core/Heading";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
@@ -80,6 +81,7 @@ export function ReportAnalyticsGrid({
     const modeColorMap: Record<string, string> = {
       CASH: "#171513",
       DEBIT: "#183BF0",
+      UPI: "#0F62FE",
       CREDIT: "#948C78",
     };
     return {
@@ -159,6 +161,12 @@ export function ReportAnalyticsGrid({
             <Heading level={3}>Daily Sales Trend</Heading>
             {isLoading ? (
               <Skeleton height={240} />
+            ) : dailySales.length === 0 ? (
+              <EmptyState
+                isCompact
+                title="No sales in range"
+                description="Completed bills will populate the trend chart."
+              />
             ) : (
               <div className="h-[240px]">
                 <Bar
@@ -198,6 +206,12 @@ export function ReportAnalyticsGrid({
             <Heading level={3}>Cash, Debit &amp; Credit Split</Heading>
             {isLoading ? (
               <Skeleton height={240} />
+            ) : payments.length === 0 ? (
+              <EmptyState
+                isCompact
+                title="No payment breakdown"
+                description="Cash, debit, and credit totals appear once bills exist."
+              />
             ) : (
               <Grid gap={3} columns={{ minWidth: 150 }}>
                 <div className="h-[210px]">
@@ -224,7 +238,7 @@ export function ReportAnalyticsGrid({
                     const variant =
                       p.payment_mode === "CASH"
                         ? "accent"
-                        : p.payment_mode === "DEBIT"
+                        : p.payment_mode === "DEBIT" || p.payment_mode === "UPI"
                           ? "warning"
                           : "neutral";
                     return (

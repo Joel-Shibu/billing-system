@@ -124,7 +124,10 @@ def test_rejects_invalid_and_overpayment_without_partial_writes(db_conn) -> None
         {"amount": 0, "payment_mode": "CASH"},
         {"amount": -25, "payment_mode": "CASH"},
         {"amount": "not-a-number", "payment_mode": "CASH"},
-        {"amount": 50, "payment_mode": "UPI"},
+        {"amount": float("nan"), "payment_mode": "CASH"},
+        {"amount": float("inf"), "payment_mode": "CASH"},
+        {"amount": 50, "payment_mode": "CREDIT"},
+        {"amount": 50, "payment_mode": "CHEQUE"},
         {"amount": 100.01, "payment_mode": "DEBIT"},
     ]:
         with pytest.raises(ValidationError):

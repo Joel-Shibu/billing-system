@@ -4,7 +4,6 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Divider } from "@astryxdesign/core/Divider";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { Grid } from "@astryxdesign/core/Grid";
 import { Heading } from "@astryxdesign/core/Heading";
 import { useHotkeys } from "@astryxdesign/core/hooks";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -23,7 +22,7 @@ import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 
 import { api, ApiError } from "@/api/client";
-import type { Customer, Product, Sale } from "@/api/types";
+import type { Customer, PaymentMode, Product, Sale, StoreProfile, UserRole } from "@/api/types";
 import { InvoiceDialog } from "@/components/Billing/InvoiceDialog";
 import { useShortcutSettings } from "@/context/ShortcutContext";
 import { getMalayalamProductLabel, matchesBilingualProductSearch } from "@/data/keralaLocale";
@@ -31,6 +30,8 @@ import { formatINR, roundMoney } from "@/lib/format";
 
 interface BillingPageProps {
   onSaleCompleted: () => Promise<void>;
+  userRole?: UserRole;
+  store?: StoreProfile | null;
 }
 
 interface CartLine {
@@ -38,18 +39,19 @@ interface CartLine {
   quantity: number;
 }
 
-const PAYMENT_OPTIONS = [
+const PAYMENT_OPTIONS: Array<{ value: PaymentMode; label: string }> = [
   { value: "CASH", label: "Cash" },
-  { value: "DEBIT", label: "Debit / UPI" },
+  { value: "UPI", label: "UPI (GPay / PhonePe / QR)" },
+  { value: "DEBIT", label: "Debit / Card" },
   { value: "CREDIT", label: "Credit (Customer Account)" },
 ];
 
 /**
  * Mode A Operational POS Billing & Checkout:
- * Bilingual/barcode product lookup, stock-guarded cart, Cash/Debit/Credit checkout,
+ * Bilingual/barcode product lookup, stock-guarded cart, Cash/UPI/Debit/Credit checkout,
  * and printable tax invoice dialog.
  */
-export function BillingPage({ onSaleCompleted }: BillingPageProps) {
+export function BillingPage({ onSaleCompleted, userRole, store }: BillingPageProps) {
   const showToast = useToast();
   const { hasShortcuts, setHasShortcuts } = useShortcutSettings();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -61,7 +63,7 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [paymentMode, setPaymentMode] = useState<"CASH" | "DEBIT" | "CREDIT">("CASH");
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>("CASH");
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
@@ -158,15 +160,13 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
     setCart((prev) => prev.filter((line) => line.product.id !== productId));
   };
 
-  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Enter") return;
+  const handleBarcodeLookup = () => {
     const code = search.trim().toLowerCase();
     if (!code) return;
     const exact = products.find(
       (p) => p.sku.toLowerCase() === code || (p.barcode ?? "").toLowerCase() === code,
     );
     if (exact) {
-      event.preventDefault();
       addToCart(exact);
       setSearch("");
     }
@@ -291,7 +291,7 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
           />
         )}
 
-        <Grid gap={4} columns={{ minWidth: 320 }}>
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_380px]">
           {/* Left: Product Catalog & Barcode Lookup */}
           <VStack gap={3} className="ledger-sheet" padding={4}>
             <HStack gap={2} align="end">
@@ -300,10 +300,10 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
                   ref={searchInputRef}
                   label="Search or Scan Barcode"
                   isLabelHidden
-                  placeholder="Search product name, SKU, or scan barcode (Enter)..."
+                  placeholder="Search product name, Malayalam, SKU, or scan barcode (Enter)..."
                   value={search}
                   onChange={setSearch}
-                  onKeyDown={handleSearchKeyDown}
+                  onEnter={handleBarcodeLookup}
                   hasClear
                   width="100%"
                 />
@@ -384,7 +384,7 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
           </VStack>
 
           {/* Right: Shopping Cart & Checkout */}
-          <VStack gap={3} className="ledger-sheet" padding={4}>
+          <VStack gap={3} className="ledger-sheet lg:sticky lg:top-4" padding={4}>
             <HStack justify="between" align="center">
               <HStack gap={2} align="center">
                 <Icon icon={ShoppingCart} size="md" />
@@ -393,7 +393,15 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
                 </Heading>
               </HStack>
               {cart.length > 0 && (
-                <Button size="sm" variant="ghost" label="Clear" onClick={() => setCart([])} />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  label="Clear"
+                  onClick={() => {
+                    setCart([]);
+                    setCheckoutError(null);
+                  }}
+                />
               )}
             </HStack>
 
@@ -489,7 +497,11 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
               value={paymentMode}
               onChange={(val) => {
                 setCheckoutError(null);
-                setPaymentMode((val as "CASH" | "DEBIT" | "CREDIT") || "CASH");
+                const nextMode = (val as PaymentMode) || "CASH";
+                setPaymentMode(nextMode);
+                if (nextMode !== "CREDIT") {
+                  setSelectedCustomerId("");
+                }
               }}
             />
 
@@ -525,10 +537,20 @@ export function BillingPage({ onSaleCompleted }: BillingPageProps) {
               onClick={handleCompleteSale}
             />
           </VStack>
-        </Grid>
+        </div>
       </VStack>
 
-      <InvoiceDialog sale={completedSale} onClose={() => setCompletedSale(null)} />
+      <InvoiceDialog
+        sale={completedSale}
+        store={store}
+        canReturn={userRole === "OWNER"}
+        onReturned={(updatedSale) => {
+          setCompletedSale(updatedSale);
+          void loadData();
+          void onSaleCompleted();
+        }}
+        onClose={() => setCompletedSale(null)}
+      />
     </>
   );
 }

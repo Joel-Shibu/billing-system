@@ -34,6 +34,18 @@ describe("DashboardPage", () => {
           }),
         };
       }
+      if (url.startsWith("/api/reports/payment-summary")) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              { payment_mode: "CASH", bill_count: 2, total_amount: 600 },
+              { payment_mode: "CREDIT", bill_count: 1, total_amount: 450 },
+            ],
+            grand_total: 1050,
+          }),
+        };
+      }
       if (url === "/api/reports/low-stock") {
         return {
           ok: true,
@@ -76,11 +88,12 @@ describe("DashboardPage", () => {
     });
   });
 
-  it("shows current store metrics and recent activity from the APIs", async () => {
+  it("shows current store metrics, payment mix, and actionable stock alerts", async () => {
     const onNavigate = vi.fn();
+    const onRestockProduct = vi.fn();
     render(
       <Theme theme={vellumCobaltTheme} mode="light">
-        <DashboardPage onNavigate={onNavigate} />
+        <DashboardPage onNavigate={onNavigate} onRestockProduct={onRestockProduct} />
       </Theme>,
     );
 
@@ -88,10 +101,16 @@ describe("DashboardPage", () => {
     expect(screen.getByText("INV-20261216-0001")).toBeInTheDocument();
     expect(screen.getByText("Sunflower Oil 1L")).toBeInTheDocument();
     expect(screen.getByText("Active Products")).toBeInTheDocument();
-    expect(screen.getByText("Customers")).toBeInTheDocument();
-    expect(screen.getAllByText("₹1,050.00")).toHaveLength(2);
-    expect(screen.getByText("₹450.00")).toBeInTheDocument();
+    expect(screen.getAllByText("Customers").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("7-Day Sales Trend")).toBeInTheDocument();
+    expect(screen.getByText("Payment Mix (7 Days)")).toBeInTheDocument();
+    expect(screen.getByText("₹2,210.00")).toBeInTheDocument();
+    expect(screen.getAllByText("₹1,050.00").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("₹450.00").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("3 / 10 ltr")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reorder Sunflower Oil 1L" }));
+    expect(onRestockProduct).toHaveBeenCalledWith(2);
 
     fireEvent.click(screen.getByRole("button", { name: "New Sale" }));
     await waitFor(() => {

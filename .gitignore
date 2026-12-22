@@ -30,3 +30,4 @@ frontend/.astryx/cache/
 
 # Internal orchestration state
 .agent-state/
+.freebuff/

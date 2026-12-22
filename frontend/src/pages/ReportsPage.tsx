@@ -16,7 +16,8 @@ import { Table, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 
-import { api } from "@/api/client";
+import { api, isDemoFallbackActive } from "@/api/client";
+import { demoStore } from "@/api/demoStore";
 import type {
   Customer,
   DailySalesRow,
@@ -74,7 +75,14 @@ export function ReportsPage() {
   const [lowStockRows, setLowStockRows] = useState<LowStockReportRow[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
 
+  const isInvalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+
   const loadReports = useCallback(async () => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setIsLoading(false);
+      setLoadError(null);
+      return;
+    }
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -409,15 +417,42 @@ export function ReportsPage() {
                 variant="primary"
                 icon={<Icon icon={DownloadSimple} size="sm" />}
                 label="Export CSV"
-                href={api.getExportCsvUrl(csvTypeMap[activeTab], {
-                  date_from: dateFrom || undefined,
-                  date_to: dateTo || undefined,
-                })}
+                isDisabled={isInvalidDateRange}
+                onClick={() => {
+                  const reportType = csvTypeMap[activeTab];
+                  const range = { date_from: dateFrom || undefined, date_to: dateTo || undefined };
+                  if (isDemoFallbackActive()) {
+                    const csvText = demoStore.exportReportCsv(reportType, range);
+                    const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = `${reportType}-report.csv`;
+                    link.click();
+                    URL.revokeObjectURL(url);
+                    return;
+                  }
+                  const link = document.createElement("a");
+                  link.href = api.getExportCsvUrl(reportType, range);
+                  link.download = `${reportType}-report.csv`;
+                  link.click();
+                }}
               />
             )}
           </HStack>
         </HStack>
       </Section>
+
+      {isInvalidDateRange && (
+        <Banner
+          status="warning"
+          title="Invalid date range"
+          description="The 'From' date must be on or before the 'To' date."
+          endContent={
+            <Button size="sm" variant="secondary" label="Reset Range" onClick={resetDateFilter} />
+          }
+        />
+      )}
 
       {loadError && (
         <Banner
@@ -531,8 +566,8 @@ export function ReportsPage() {
             />
           )}
           {activeTab === "customer-credit" && (
-            <VStack gap={3}>
-              <Section padding={4}>
+            <VStack gap={0}>
+              <Section variant="transparent" padding={4} dividers={["bottom"]}>
                 <HStack justify="between" align="center">
                   <Text weight="semibold">Total Outstanding Customer Credit</Text>
                   <Heading level={3} weight="bold" className="tabular-mono">

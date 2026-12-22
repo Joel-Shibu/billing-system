@@ -6,8 +6,9 @@ import argparse
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from backend.config import get_database_path
+from backend.config import get_database_path, get_turso_config
 from backend.db.connection import connect_db, init_db, new_sync_uuid
+from backend.services.auth_service import ensure_default_store_and_users
 from backend.services.inventory_service import InventoryService
 from backend.services.product_service import ProductService
 from backend.services.purchase_service import PurchaseService
@@ -105,15 +106,25 @@ SUPPLIERS = [
 ]
 
 
-def seed_database(db_path: Path | None = None, *, reset: bool = False) -> None:
-    """Populate the local SQLite database with sample supermarket data."""
+def seed_database(
+    db_path: Path | None = None,
+    *,
+    reset: bool = False,
+    turso_url: str | None = None,
+    turso_auth_token: str | None = None,
+) -> None:
+    """Populate SQLite or Turso with sample supermarket data, store profile, and pilot staff."""
     target_path = db_path or get_database_path()
-    if reset and target_path.exists():
-        target_path.unlink()
+    if reset and not turso_url:
+        for suffix in ("", "-wal", "-shm"):
+            sidecar = Path(f"{target_path}{suffix}")
+            if sidecar.exists():
+                sidecar.unlink()
 
-    init_db(target_path)
-    conn = connect_db(target_path)
+    init_db(target_path, turso_url=turso_url, turso_auth_token=turso_auth_token)
+    conn = connect_db(target_path, turso_url=turso_url, turso_auth_token=turso_auth_token)
     try:
+        ensure_default_store_and_users(conn)
         existing_products = conn.execute("SELECT COUNT(*) AS cnt FROM products").fetchone()["cnt"]
         if existing_products > 0 and not reset:
             return
@@ -210,14 +221,14 @@ def seed_database(db_path: Path | None = None, *, reset: bool = False) -> None:
         inv_svc.adjust_stock(product_ids["SKU-DAI-004"], -2, "Damaged packaging write-off")
 
         now_iso = datetime.now(UTC).replace(microsecond=0).isoformat()
-        conn.execute(
+        cust_cur = conn.execute(
             """
             INSERT INTO customers (sync_uuid, name, phone, credit_balance, created_at, updated_at)
             VALUES (?, 'Ananya Menon', '9895001122', 340.0, ?, ?)
             """,
             (new_sync_uuid(), now_iso, now_iso),
         )
-        cust_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        cust_id = int(cust_cur.lastrowid)
 
         sample_sales = [
             (6, "INV-2026-1001", None, "CASH", 1420.0, 71.0, 1491.0, 1491.0, 0.0),
@@ -256,10 +267,23 @@ def seed_database(db_path: Path | None = None, *, reset: bool = False) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Seed local supermarket SQLite database.")
-    parser.add_argument("--reset", action="store_true", help="Drop existing DB before seeding.")
+    parser = argparse.ArgumentParser(description="Seed local SQLite or remote Turso database.")
+    parser.add_argument("--reset", action="store_true", help="Drop local SQLite DB before seeding.")
+    parser.add_argument(
+        "--turso",
+        action="store_true",
+        help="Seed the Turso database configured via TURSO_DATABASE_URL / TURSO_AUTH_TOKEN.",
+    )
     args = parser.parse_args()
-    seed_database(reset=args.reset)
+    if args.turso:
+        turso_cfg = get_turso_config()
+        if not turso_cfg:
+            raise SystemExit("Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN before using --turso.")
+        seed_database(turso_url=turso_cfg[0], turso_auth_token=turso_cfg[1], reset=False)
+        print("Turso database initialized and seeded (if empty).")
+    else:
+        seed_database(reset=args.reset)
+        print("Local SQLite database initialized and seeded (if empty).")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,13 @@ from typing import Any
 from backend.errors import ValidationError
 
 
+def _csv_safe(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection prefixes on exported text cells."""
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{value}"
+    return value
+
+
 def _date_clause(
     column_expr: str, date_from: str | None, date_to: str | None
 ) -> tuple[str, list[Any]]:
@@ -44,7 +51,7 @@ class ReportService:
                 ROUND(COALESCE(SUM(tax_amount), 0), 2) AS tax_amount,
                 ROUND(COALESCE(SUM(total_amount), 0), 2) AS total_sales
             FROM sales
-            WHERE {where_sql}
+            WHERE status = 'COMPLETED' AND {where_sql}
             GROUP BY substr(created_at, 1, 10)
             ORDER BY sale_date DESC
             """,
@@ -72,7 +79,7 @@ class ReportService:
                 COUNT(*) AS bill_count,
                 ROUND(COALESCE(SUM(total_amount), 0), 2) AS total_amount
             FROM sales
-            WHERE {where_sql}
+            WHERE status = 'COMPLETED' AND {where_sql}
             GROUP BY payment_mode
             ORDER BY total_amount DESC
             """,
@@ -153,7 +160,7 @@ class ReportService:
                     sup.name AS party_name,
                     pu.payment_status AS payment_mode,
                     pu.total_amount AS amount,
-                    pu.purchase_date || 'T00:00:00' AS created_at
+                    pu.purchase_date || 'T00:00:00+00:00' AS created_at
                 FROM purchases pu
                 JOIN suppliers sup ON sup.id = pu.supplier_id
                 WHERE {pur_where}
@@ -264,12 +271,12 @@ class ReportService:
             writer.writerow(["Type", "Reference", "Party", "Mode", "Amount", "Timestamp"])
             for r in rows:
                 writer.writerow([
-                    r["tx_type"],
-                    r["reference_no"],
-                    r["party_name"],
-                    r["payment_mode"],
+                    _csv_safe(r["tx_type"]),
+                    _csv_safe(r["reference_no"]),
+                    _csv_safe(r["party_name"]),
+                    _csv_safe(r["payment_mode"]),
                     r["amount"],
-                    r["created_at"],
+                    _csv_safe(r["created_at"]),
                 ])
         elif report_type == "low-stock":
             rows = self.get_low_stock_report()["items"]
@@ -285,9 +292,9 @@ class ReportService:
             for r in rows:
                 writer.writerow(
                     [
-                        r["sku"],
-                        r["name"],
-                        r["category_name"],
+                        _csv_safe(r["sku"]),
+                        _csv_safe(r["name"]),
+                        _csv_safe(r["category_name"]),
                         r["stock_qty"],
                         r["reorder_level"],
                         r["suggested_order_qty"],

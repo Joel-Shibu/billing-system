@@ -11,6 +11,7 @@ import {
   ShoppingBag,
   Storefront,
   Truck,
+  UserCircle,
   Users,
   WarningCircle,
 } from "@phosphor-icons/react";
@@ -26,7 +27,6 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { Section } from "@astryxdesign/core/Section";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
@@ -34,7 +34,8 @@ import { useToast } from "@astryxdesign/core/Toast";
 import { TopNav, TopNavHeading, TopNavItem } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 
-import type { SyncStatus } from "@/api/types";
+import type { AuthUser, StoreProfile, SyncStatus } from "@/api/types";
+import { AccountDrawer } from "@/components/Layout/AccountDrawer";
 import { isInteractiveFocusTarget, useShortcutSettings } from "@/context/ShortcutContext";
 
 export type AppRoute =
@@ -55,6 +56,10 @@ interface AppFrameProps {
   syncStatus: SyncStatus | null;
   isDemoMode?: boolean;
   onTriggerSync: () => Promise<void>;
+  user?: AuthUser | null;
+  store?: StoreProfile | null;
+  onStoreUpdated?: (store: StoreProfile) => void;
+  onLogout?: () => Promise<void>;
   children: React.ReactNode;
 }
 
@@ -80,6 +85,10 @@ export function AppFrame({
   syncStatus,
   isDemoMode = false,
   onTriggerSync,
+  user = null,
+  store = null,
+  onStoreUpdated,
+  onLogout,
   children,
 }: AppFrameProps) {
   const showToast = useToast();
@@ -87,6 +96,7 @@ export function AppFrame({
   const { hasShortcuts, setHasShortcuts } = useShortcutSettings();
   const [isSyncDrawerOpen, setIsSyncDrawerOpen] = useState(false);
   const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
+  const [isAccountDrawerOpen, setIsAccountDrawerOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
   useHotkeys([
@@ -105,6 +115,8 @@ export function AppFrame({
     },
   ]);
 
+  const isCashier = user?.role === "CASHIER";
+
   const syncDotVariant = isDemoMode
     ? "warning"
     : syncStatus?.mode === "CLOUD_SYNCED"
@@ -115,11 +127,13 @@ export function AppFrame({
 
   const syncLabel = isDemoMode
     ? "Demo Mode"
-    : syncStatus?.mode === "CLOUD_SYNCED"
-      ? "Cloud Synced"
-      : syncStatus?.mode === "OFFLINE_QUEUED"
-        ? `Offline (${syncStatus.pending_count})`
-        : "Local Ready";
+    : syncStatus?.db_provider === "turso"
+      ? "Turso Cloud"
+      : syncStatus?.mode === "CLOUD_SYNCED"
+        ? "Cloud Synced"
+        : syncStatus?.mode === "OFFLINE_QUEUED"
+          ? `Offline (${syncStatus.pending_count})`
+          : "Local Ready";
 
   const handleManualSync = async () => {
     setIsSyncing(true);
@@ -153,8 +167,8 @@ export function AppFrame({
           heading={
             <TopNavHeading
               logo={<Icon icon={Storefront} color="accent" size="md" />}
-              heading="Kairali Fresh"
-              subheading="കൈരളി ഫ്രഷ്"
+              heading={store?.name ?? "Kairali Fresh"}
+              subheading={store?.subtitle ?? "കൈരളി ഫ്രഷ്"}
             />
           }
           startContent={
@@ -183,24 +197,28 @@ export function AppFrame({
                 isSelected={activeRoute === "inventory"}
                 onClick={() => onNavigate("inventory")}
               />
-              <TopNavItem
-                label="Purchases"
-                icon={<Icon icon={ShoppingBag} size="sm" />}
-                isSelected={activeRoute === "purchases" || activeRoute === "new-purchase"}
-                onClick={() => onNavigate("purchases")}
-              />
-              <TopNavItem
-                label="Suppliers"
-                icon={<Icon icon={Truck} size="sm" />}
-                isSelected={activeRoute === "suppliers"}
-                onClick={() => onNavigate("suppliers")}
-              />
-              <TopNavItem
-                label="Reports"
-                icon={<Icon icon={ChartBar} size="sm" />}
-                isSelected={activeRoute === "reports"}
-                onClick={() => onNavigate("reports")}
-              />
+              {!isCashier && (
+                <>
+                  <TopNavItem
+                    label="Purchases"
+                    icon={<Icon icon={ShoppingBag} size="sm" />}
+                    isSelected={activeRoute === "purchases" || activeRoute === "new-purchase"}
+                    onClick={() => onNavigate("purchases")}
+                  />
+                  <TopNavItem
+                    label="Suppliers"
+                    icon={<Icon icon={Truck} size="sm" />}
+                    isSelected={activeRoute === "suppliers"}
+                    onClick={() => onNavigate("suppliers")}
+                  />
+                  <TopNavItem
+                    label="Reports"
+                    icon={<Icon icon={ChartBar} size="sm" />}
+                    isSelected={activeRoute === "reports"}
+                    onClick={() => onNavigate("reports")}
+                  />
+                </>
+              )}
               <TopNavItem
                 label="Customers"
                 icon={<Icon icon={Users} size="sm" />}
@@ -225,7 +243,7 @@ export function AppFrame({
                 variant="ghost"
                 icon={<Icon icon={Keyboard} size="sm" />}
                 label="Shortcuts"
-                isIconOnly={isPhone}
+                isIconOnly
                 onClick={() => setIsShortcutHelpOpen(true)}
               />
               <Button
@@ -242,12 +260,22 @@ export function AppFrame({
                 label={syncLabel}
                 onClick={() => setIsSyncDrawerOpen(true)}
               />
+              {user && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  icon={<Icon icon={UserCircle} size="sm" />}
+                  label="Account"
+                  onClick={() => setIsAccountDrawerOpen(true)}
+                />
+              )}
             </HStack>
           }
         />
       }
     >
-      <main className="mx-auto w-full max-w-[1600px] px-4 py-4 md:px-6 md:py-5">{children}</main>
+      <div className="mx-auto w-full max-w-[1600px] px-4 py-4 md:px-6 md:py-5">{children}</div>
 
       <Dialog
         isOpen={isShortcutHelpOpen}
@@ -271,13 +299,14 @@ export function AppFrame({
                   onChange={setHasShortcuts}
                 />
                 <Divider />
-                {KEYBOARD_LEGEND.map((item) => (
-                  <Section key={item.keys} variant="transparent" padding={0} paddingBlockEnd={2} dividers={["bottom"]}>
+                {KEYBOARD_LEGEND.map((item, idx) => (
+                  <VStack key={item.keys} gap={2}>
                     <HStack justify="between" align="center" gap={4}>
                       <Text type="body">{item.description}</Text>
                       <Kbd keys={item.keys} />
                     </HStack>
-                  </Section>
+                    {idx < KEYBOARD_LEGEND.length - 1 && <Divider />}
+                  </VStack>
                 ))}
                 <HStack justify="end">
                   <Button
@@ -338,6 +367,20 @@ export function AppFrame({
           />
         </VStack>
       </Drawer>
+
+      {user && onLogout && onStoreUpdated && (
+        <AccountDrawer
+          isOpen={isAccountDrawerOpen}
+          onClose={() => setIsAccountDrawerOpen(false)}
+          user={user}
+          store={store}
+          onStoreUpdated={onStoreUpdated}
+          onLogout={async () => {
+            setIsAccountDrawerOpen(false);
+            await onLogout();
+          }}
+        />
+      )}
     </AppShell>
   );
 }

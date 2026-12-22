@@ -1,5 +1,7 @@
 import { demoStore } from "./demoStore";
 import type {
+  AuthMeResponse,
+  AuthUser,
   Category,
   CreatePurchasePayload,
   CreateSalePayload,
@@ -9,6 +11,7 @@ import type {
   CustomerPayment,
   CustomerPaymentPayload,
   DailySalesRow,
+  DemoAccount,
   InventoryItem,
   LowStockReportRow,
   PaymentSummaryRow,
@@ -18,10 +21,12 @@ import type {
   PurchaseReportRow,
   Sale,
   StockMovement,
+  StoreProfile,
   Supplier,
   SupplierPayload,
   SyncStatus,
   TransactionHistoryRow,
+  UserRole,
 } from "./types";
 
 export class ApiError extends Error {
@@ -36,20 +41,27 @@ export class ApiError extends Error {
 }
 
 let usingDemoFallback = false;
+let onUnauthorized: (() => void) | null = null;
+
+/** Register a callback invoked whenever a protected API returns 401 UNAUTHORIZED. */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
 
 /** Indicates whether the frontend fell back to built-in Demo Store (when Flask is stopped). */
 export function isDemoFallbackActive(): boolean {
   return usingDemoFallback;
 }
 
-function isProxyOrNetworkUnavailable(status: number, hasStructuredApiError: boolean): boolean {
-  return status >= 502 || (status === 500 && !hasStructuredApiError);
+function isProxyOrNetworkUnavailable(status: number, _hasStructuredApiError: boolean): boolean {
+  return status >= 502;
 }
 
 async function requestOrDemo<T>(url: string, fallback: () => T, options?: RequestInit): Promise<T> {
   const isTestEnv = import.meta.env.MODE === "test";
   try {
     const response = await fetch(url, {
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(options?.headers ?? {}),
@@ -61,6 +73,9 @@ async function requestOrDemo<T>(url: string, fallback: () => T, options?: Reques
     const hasStructuredError = Boolean(data && typeof data === "object" && "error" in data);
 
     if (!response.ok) {
+      if (response.status === 401 && !url.startsWith("/api/auth/")) {
+        onUnauthorized?.();
+      }
       if (!isTestEnv && isProxyOrNetworkUnavailable(response.status, hasStructuredError)) {
         usingDemoFallback = true;
         return fallback();
@@ -97,6 +112,64 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
 }
 
 export const api = {
+  // Auth, Store Profile & Staff RBAC
+  getAuthMe: async (): Promise<AuthMeResponse> => {
+    const res = await fetch("/api/auth/me", { credentials: "include" });
+    if (!res.ok) throw new ApiError(res.status, "AUTH_CHECK_FAILED", "Could not verify session.");
+    return (await res.json()) as AuthMeResponse;
+  },
+  getDemoAccounts: async (): Promise<{ enabled: boolean; accounts: DemoAccount[] }> => {
+    const res = await fetch("/api/auth/demo-accounts", { credentials: "include" });
+    if (!res.ok) return { enabled: false, accounts: [] };
+    return (await res.json()) as { enabled: boolean; accounts: DemoAccount[] };
+  },
+  login: async (email: string, password: string): Promise<{ user: AuthUser; store: StoreProfile }> => {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const errObj = (data as { error?: { code?: string; message?: string } } | null)?.error;
+      throw new ApiError(res.status, errObj?.code ?? "LOGIN_FAILED", errObj?.message ?? "Sign in failed.");
+    }
+    return data as { user: AuthUser; store: StoreProfile };
+  },
+  logout: async (): Promise<void> => {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+  },
+  updateStore: async (payload: Partial<StoreProfile>): Promise<{ store: StoreProfile }> =>
+    requestOrDemo<{ store: StoreProfile }>(
+      "/api/store",
+      () => {
+        throw new Error("Store settings require an active backend.");
+      },
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+  listUsers: () =>
+    requestOrDemo<{ items: AuthUser[] }>("/api/auth/users", () => ({ items: [] })),
+  createUser: (payload: { email: string; name: string; password: string; role: UserRole }) =>
+    requestOrDemo<{ item: AuthUser }>(
+      "/api/auth/users",
+      () => {
+        throw new Error("User management requires an active backend.");
+      },
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  updateUser: (
+    id: number,
+    payload: Partial<{ name: string; role: UserRole; is_active: boolean; password: string }>,
+  ) =>
+    requestOrDemo<{ item: AuthUser }>(
+      `/api/auth/users/${id}`,
+      () => {
+        throw new Error("User management requires an active backend.");
+      },
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+
   // Categories
   listCategories: () =>
     requestOrDemo<{ items: Category[] }>("/api/categories", () => demoStore.listCategories()),
@@ -150,7 +223,7 @@ export const api = {
   listMovements: (params: { product_id?: string; movement_type?: string } = {}) =>
     requestOrDemo<{ items: StockMovement[] }>(
       `/api/inventory/movements${buildQuery(params)}`,
-      () => demoStore.listMovements(),
+      () => demoStore.listMovements(params),
     ),
 
   // Suppliers & Purchases
@@ -190,13 +263,13 @@ export const api = {
   getPaymentSummary: (params: { date_from?: string; date_to?: string } = {}) =>
     requestOrDemo<{ items: PaymentSummaryRow[]; grand_total: number }>(
       `/api/reports/payment-summary${buildQuery(params)}`,
-      () => demoStore.getPaymentSummary(),
+      () => demoStore.getPaymentSummary(params),
     ),
   getPurchaseReport: (params: { date_from?: string; date_to?: string; supplier_id?: string } = {}) =>
     requestOrDemo<{
       items: PurchaseReportRow[];
       totals: { order_count: number; total_spend: number; tax_amount: number };
-    }>(`/api/reports/purchases${buildQuery(params)}`, () => demoStore.getPurchaseReport()),
+    }>(`/api/reports/purchases${buildQuery(params)}`, () => demoStore.getPurchaseReport(params)),
   getTransactions: (params: { tx_type?: string; date_from?: string; date_to?: string; search?: string } = {}) =>
     requestOrDemo<{ items: TransactionHistoryRow[] }>(
       `/api/reports/transactions${buildQuery(params)}`,
@@ -244,11 +317,19 @@ export const api = {
       () => demoStore.recordCustomerPayment(id, payload),
       { method: "POST", body: JSON.stringify(payload) },
     ),
+  deleteCustomer: (id: number) =>
+    requestOrDemo<{ action: "deleted" | "archived"; id: number }>(
+      `/api/customers/${id}`,
+      () => {
+        throw new Error("Customer removal requires an active backend.");
+      },
+      { method: "DELETE" },
+    ),
 
   // Billing & Checkout
   listSales: (limit = 50) =>
     requestOrDemo<{ items: Sale[] }>(`/api/billing/sales${buildQuery({ limit })}`, () =>
-      demoStore.listSales(),
+      demoStore.listSales(limit),
     ),
   getSale: (id: number) =>
     requestOrDemo<{ item: Sale }>(`/api/billing/sales/${id}`, () => demoStore.getSale(id)),
@@ -257,4 +338,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  returnSale: (id: number, reason = "Customer return") =>
+    requestOrDemo<{ item: Sale }>(
+      `/api/billing/sales/${id}/return`,
+      () => {
+        throw new Error("Invoice return requires an active backend.");
+      },
+      { method: "POST", body: JSON.stringify({ reason }) },
+    ),
 };
